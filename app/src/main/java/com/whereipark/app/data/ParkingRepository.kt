@@ -36,7 +36,7 @@ class ParkingRepository(
             val vehicles = preferences[VEHICLES]?.let(::decodeVehicles) ?: emptyList()
             val previous = vehicles.find { it.id == spot.id }
             val locationChanged = previous != null && (previous.lat != spot.lat || previous.lng != spot.lng)
-            val notesToKeep = if (locationChanged) spot.notes else (previous?.notes ?: spot.notes)
+            val notesToKeep = if (locationChanged) spot.notes else (spot.notes ?: previous?.notes)
             val spotToSave = spot.copy(notes = notesToKeep)
             val updated = if (previous != null) {
                 vehicles.map { if (it.id == spot.id) spotToSave else it }
