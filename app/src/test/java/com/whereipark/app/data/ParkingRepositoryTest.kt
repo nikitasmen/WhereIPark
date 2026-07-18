@@ -9,6 +9,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -116,5 +117,56 @@ class ParkingRepositoryTest {
 
         repository.remove("vehicle-1")
         assertEquals(emptyList<Any>(), repository.historyFor("vehicle-1").first())
+    }
+
+    @Test
+    fun removeHistoryEntry_removesExactEntry() = runTest {
+        val repository = ParkingRepository(newDataStore())
+        val spot = ParkingSpot("v1", "Car 1", lat = 1.0, lng = 1.0, accuracyMeters = null, savedAtMillis = 100L)
+        repository.save(spot)
+        repository.save(spot.copy(lat = 2.0, lng = 2.0, savedAtMillis = 200L))
+
+        val history = repository.historyFor("v1").first()
+        assertEquals(1, history.size)
+
+        repository.removeHistoryEntry(history.single())
+
+        assertTrue(repository.historyFor("v1").first().isEmpty())
+    }
+
+    @Test
+    fun removeHistoryEntry_leavesOtherEntriesForSameVehicle() = runTest {
+        val repository = ParkingRepository(newDataStore())
+        val base = ParkingSpot("v1", "Car 1", lat = 0.0, lng = 0.0, accuracyMeters = null, savedAtMillis = 100L)
+        repository.save(base.copy(lat = 1.0, lng = 1.0, savedAtMillis = 100L))
+        repository.save(base.copy(lat = 2.0, lng = 2.0, savedAtMillis = 200L)) // (1,1) → history
+        repository.save(base.copy(lat = 3.0, lng = 3.0, savedAtMillis = 300L)) // (2,2) → history
+
+        val history = repository.historyFor("v1").first()
+        assertEquals(2, history.size)
+
+        val entryToDelete = history.first { it.lat == 1.0 }
+        repository.removeHistoryEntry(entryToDelete)
+
+        val remaining = repository.historyFor("v1").first()
+        assertEquals(1, remaining.size)
+        assertEquals(2.0, remaining.single().lat, 0.0)
+    }
+
+    @Test
+    fun removeHistoryEntry_leavesOtherVehiclesUntouched() = runTest {
+        val repository = ParkingRepository(newDataStore())
+        val v1 = ParkingSpot("v1", "Car 1", lat = 1.0, lng = 1.0, accuracyMeters = null, savedAtMillis = 100L)
+        val v2 = ParkingSpot("v2", "Car 2", lat = 5.0, lng = 5.0, accuracyMeters = null, savedAtMillis = 100L)
+        repository.save(v1)
+        repository.save(v1.copy(lat = 2.0, lng = 2.0, savedAtMillis = 200L)) // v1 (1,1) → history
+        repository.save(v2)
+        repository.save(v2.copy(lat = 6.0, lng = 6.0, savedAtMillis = 200L)) // v2 (5,5) → history
+
+        val v1Entry = repository.historyFor("v1").first().single()
+        repository.removeHistoryEntry(v1Entry)
+
+        assertTrue(repository.historyFor("v1").first().isEmpty())
+        assertEquals(1, repository.historyFor("v2").first().size)
     }
 }
