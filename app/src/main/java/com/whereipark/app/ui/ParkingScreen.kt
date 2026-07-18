@@ -1,11 +1,11 @@
 package com.whereipark.app.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +32,9 @@ import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
@@ -41,9 +43,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetScaffoldState
+import androidx.compose.material3.rememberStandardBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,7 +60,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +87,7 @@ private val RoutePolylineSaver = Saver<RoutePolyline, DoubleArray>(
     }
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ParkingScreen(
     uiState: ParkingUiState,
@@ -113,9 +118,14 @@ fun ParkingScreen(
         )
     }
 ) {
+    val scaffoldState = rememberBottomSheetScaffoldState(
+        bottomSheetState = rememberStandardBottomSheetState(
+            initialValue = SheetValue.PartiallyExpanded,
+            skipHiddenState = false
+        )
+    )
     var cameraRequest by remember { mutableStateOf(MapCameraRequest()) }
     var isChoosingParkingSpot by remember { mutableStateOf(false) }
-    var isPanelVisible by rememberSaveable { mutableStateOf(true) }
     var routePolyline by rememberSaveable(stateSaver = RoutePolylineSaver) { mutableStateOf(RoutePolyline()) }
     var isFetchingRoute by rememberSaveable { mutableStateOf(false) }
     var routeError by rememberSaveable { mutableStateOf<String?>(null) }
@@ -176,31 +186,25 @@ fun ParkingScreen(
         requestCamera(MapCameraTarget.Best)
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        mapContent(cameraRequest, isChoosingParkingSpot, ::setManualSpot, routePolyline)
-
-        MapControls(
-            hasCurrentLocation = uiState.currentLocation != null,
-            hasSavedSpot = uiState.savedSpot != null,
-            onFocusCurrent = { requestCamera(MapCameraTarget.CurrentLocation) },
-            onToggleCarPanel = {
-                isPanelVisible = !isPanelVisible
-                if (isPanelVisible) requestCamera(MapCameraTarget.ParkedCar)
-            },
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(16.dp)
-        )
-
-        AnimatedVisibility(
-            visible = isPanelVisible,
-            modifier = Modifier.align(Alignment.BottomCenter)
-        ) {
+    BottomSheetScaffold(
+        scaffoldState = scaffoldState,
+        sheetPeekHeight = 180.dp,
+        sheetShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        sheetContainerColor = MaterialTheme.colorScheme.surface,
+        sheetTonalElevation = 1.dp,
+        sheetShadowElevation = 4.dp,
+        sheetDragHandle = {
+            Box(
+                modifier = Modifier
+                    .padding(top = 12.dp, bottom = 4.dp)
+                    .size(width = 36.dp, height = 4.dp)
+                    .background(
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
+                        RoundedCornerShape(2.dp)
+                    )
+            )
+        },
+        sheetContent = {
             ParkingStatusPanel(
                 uiState = uiState,
                 isChoosingParkingSpot = isChoosingParkingSpot,
@@ -219,7 +223,37 @@ fun ParkingScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(12.dp)
+            )
+        },
+        modifier = modifier.fillMaxSize()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            mapContent(cameraRequest, isChoosingParkingSpot, ::setManualSpot, routePolyline)
+
+            MapControls(
+                hasCurrentLocation = uiState.currentLocation != null,
+                hasSavedSpot = uiState.savedSpot != null,
+                onFocusCurrent = { requestCamera(MapCameraTarget.CurrentLocation) },
+                onToggleCarPanel = {
+                    coroutineScope.launch {
+                        with(scaffoldState.bottomSheetState) {
+                            if (currentValue == SheetValue.Hidden) {
+                                partialExpand()
+                                requestCamera(MapCameraTarget.ParkedCar)
+                            } else {
+                                hide()
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(16.dp)
             )
         }
     }
@@ -246,15 +280,13 @@ private fun MapControls(
         ) {
             Icon(Icons.Default.MyLocation, contentDescription = "Current location")
         }
-        if (hasSavedSpot) {
-            FloatingActionButton(
-                onClick = onToggleCarPanel,
-                modifier = Modifier.size(48.dp),
-                containerColor = MaterialTheme.colorScheme.tertiary,
-                contentColor = MaterialTheme.colorScheme.onTertiary
-            ) {
-                Icon(Icons.Default.DirectionsCar, contentDescription = "Show or hide parked car details")
-            }
+        FloatingActionButton(
+            onClick = onToggleCarPanel,
+            modifier = Modifier.size(48.dp),
+            containerColor = MaterialTheme.colorScheme.tertiary,
+            contentColor = MaterialTheme.colorScheme.onTertiary
+        ) {
+            Icon(Icons.Default.DirectionsCar, contentDescription = "Show or hide parked car details")
         }
         if (!hasCurrentLocation && !hasSavedSpot) {
             Surface(
@@ -290,18 +322,12 @@ private fun ParkingStatusPanel(
     onRestoreHistorySpot: (ParkingHistoryEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
+    Column(
         modifier = modifier
-            .shadow(10.dp, RoundedCornerShape(8.dp))
-            .testTag("parking-status-panel"),
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp
+            .testTag("parking-status-panel")
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
             if (uiState.vehicles.isNotEmpty() && !uiState.isAddingVehicle) {
                 VehicleSwitcher(
                     vehicles = uiState.vehicles,
@@ -379,7 +405,6 @@ private fun ParkingStatusPanel(
             uiState.accuracyWarning?.let { MessageText(it) }
             uiState.errorMessage?.let { ErrorText(it) }
             routeError?.let { ErrorText(it) }
-        }
     }
 }
 
@@ -500,7 +525,7 @@ private fun SavedSpotContent(
         Icon(
             imageVector = Icons.Default.DirectionsCar,
             contentDescription = null,
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier.size(20.dp),
             tint = MaterialTheme.colorScheme.tertiary
         )
         Column(modifier = Modifier.weight(1f)) {
@@ -576,18 +601,33 @@ private fun HistorySection(
     entries: List<ParkingHistoryEntry>,
     onRestore: (ParkingHistoryEntry) -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
             text = "Previous spots",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 2.dp)
         )
         entries.forEach { entry ->
-            OutlinedButton(
-                onClick = { onRestore(entry) },
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onRestore(entry) }
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.savedAtMillis)))
+                Text(
+                    text = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.savedAtMillis)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Icon(
+                    Icons.Default.Place,
+                    contentDescription = "Restore this spot",
+                    modifier = Modifier.size(14.dp),
+                    tint = MaterialTheme.colorScheme.primary
+                )
             }
         }
     }
@@ -636,12 +676,12 @@ private fun ManualSpotButton(
     isChoosingParkingSpot: Boolean,
     onClick: () -> Unit
 ) {
-    OutlinedButton(
+    TextButton(
         onClick = onClick,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Icon(Icons.Default.Place, contentDescription = null)
-        Spacer(Modifier.size(8.dp))
+        Icon(Icons.Default.Place, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.size(6.dp))
         Text(if (isChoosingParkingSpot) "Cancel pin" else "Set pin on map")
     }
 }
