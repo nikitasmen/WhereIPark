@@ -18,14 +18,49 @@ A native Android app for saving one local parking location and finding it later 
 - Google Play Services location provider
 - osmdroid / OpenStreetMap
 
-## Build
+## Build & install
 
-Open this folder in Android Studio and run the `app` configuration on an Android device or emulator.
+### Prerequisites
 
-This repository does not currently include a Gradle wrapper because the workspace did not have a Gradle executable available to generate one. For CLI builds, install Gradle or generate a wrapper from Android Studio, then run:
+- JDK (any recent version)
+- Android SDK with `platforms;android-35` and `build-tools;35.0.0`
+
+Install the SDK via command line tools (no Android Studio needed):
 
 ```sh
-gradle test assembleDebug
+# Download command-line tools from https://developer.android.com/studio#command-tools
+mkdir -p ~/Library/Android/sdk/cmdline-tools
+unzip commandlinetools-*.zip -d /tmp/cmdtools
+mv /tmp/cmdtools/cmdline-tools ~/Library/Android/sdk/cmdline-tools/latest
+
+export ANDROID_HOME=~/Library/Android/sdk
+
+# Accept licenses and install required packages
+yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses
+$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 ```
 
-This workspace has an Android SDK at `/Users/hub/Library/Android/sdk`, recorded in `local.properties`.
+`local.properties` already points to `~/Library/Android/sdk`. Adjust `sdk.dir` if your SDK lives elsewhere.
+
+### Build
+
+```sh
+./gradlew assembleDebug
+```
+
+APK is output to `app/build/outputs/apk/debug/app-debug.apk`.
+
+### Install to a connected device
+
+Enable **USB debugging** on your Android device, connect via USB, then:
+
+```sh
+~/Library/Android/sdk/platform-tools/adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+If you get `INSTALL_FAILED_UPDATE_INCOMPATIBLE` (signature mismatch with an existing install):
+
+```sh
+~/Library/Android/sdk/platform-tools/adb uninstall com.whereipark.app
+~/Library/Android/sdk/platform-tools/adb install app/build/outputs/apk/debug/app-debug.apk
+```

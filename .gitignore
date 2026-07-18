@@ -4,6 +4,7 @@ build/
 captures/
 local.properties
 *.iml
+*.jar
 .DS_Store
 
 app/build/
