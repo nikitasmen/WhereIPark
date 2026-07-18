@@ -80,6 +80,7 @@ fun ParkingMap(
             }
         },
         update = { mapView ->
+            org.osmdroid.views.overlay.infowindow.InfoWindow.closeAllInfoWindowsOn(mapView)
             mapView.overlays.clear()
             if (isChoosingParkingSpot) {
                 mapView.addManualParkingSpotSelector(onParkingSpotSelected)
@@ -141,9 +142,13 @@ private fun MapView.addCurrentLocationMarker(location: LocationSnapshot) {
 private fun MapView.addParkedCarMarker(spot: ParkingSpot) {
     val marker = Marker(this).apply {
         position = GeoPoint(spot.lat, spot.lng)
-        title = "Parked car"
+        title = spot.notes?.takeIf { it.isNotBlank() } ?: "car"
         icon = ContextCompat.getDrawable(context, R.drawable.ic_car_marker)
         setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+        setOnMarkerClickListener { m, _ ->
+            if (m.isInfoWindowShown) m.closeInfoWindow() else m.showInfoWindow()
+            true
+        }
     }
     overlays.add(marker)
 }

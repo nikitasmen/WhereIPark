@@ -15,5 +15,6 @@ data class ParkingHistoryEntry(
     val lat: Double,
     val lng: Double,
     val accuracyMeters: Float?,
-    val savedAtMillis: Long
+    val savedAtMillis: Long,
+    val notes: String? = null
 )

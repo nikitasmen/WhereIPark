@@ -17,6 +17,7 @@ interface ParkingStore {
     suspend fun remove(id: String)
     suspend fun setActive(id: String)
     fun historyFor(vehicleId: String): Flow<List<ParkingHistoryEntry>>
+    suspend fun removeHistoryEntry(entry: ParkingHistoryEntry)
 }
 
 private val Context.parkingDataStore by preferencesDataStore(name = "parking_spot")
@@ -34,25 +35,33 @@ class ParkingRepository(
         dataStore.edit { preferences ->
             val vehicles = preferences[VEHICLES]?.let(::decodeVehicles) ?: emptyList()
             val previous = vehicles.find { it.id == spot.id }
+            val locationChanged = previous != null && (previous.lat != spot.lat || previous.lng != spot.lng)
+            val notesToKeep = if (locationChanged) spot.notes else (spot.notes ?: previous?.notes)
+            val spotToSave = spot.copy(notes = notesToKeep)
             val updated = if (previous != null) {
-                vehicles.map { if (it.id == spot.id) spot else it }
+                vehicles.map { if (it.id == spot.id) spotToSave else it }
             } else {
-                vehicles + spot
+                vehicles + spotToSave
             }
             preferences[VEHICLES] = encodeVehicles(updated)
             if (activate) preferences[ACTIVE_VEHICLE_ID] = spot.id
 
-            if (previous != null && (previous.lat != spot.lat || previous.lng != spot.lng)) {
+            if (locationChanged) {
                 val history = preferences[HISTORY]?.let(::decodeHistory) ?: emptyList()
                 val entry = ParkingHistoryEntry(
                     vehicleId = spot.id,
                     lat = previous.lat,
                     lng = previous.lng,
                     accuracyMeters = previous.accuracyMeters,
-                    savedAtMillis = previous.savedAtMillis
+                    savedAtMillis = previous.savedAtMillis,
+                    notes = previous.notes
                 )
-                val forVehicle = (history.filter { it.vehicleId == spot.id } + entry)
-                    .sortedByDescending { it.savedAtMillis }
+                val existing = history.filter { it.vehicleId == spot.id }
+                val forVehicle = if (existing.any { it.lat == entry.lat && it.lng == entry.lng }) {
+                    existing.map { if (it.lat == entry.lat && it.lng == entry.lng) entry else it }
+                } else {
+                    existing + entry
+                }.sortedByDescending { it.savedAtMillis }
                     .take(MAX_HISTORY_PER_VEHICLE)
                 val others = history.filterNot { it.vehicleId == spot.id }
                 preferences[HISTORY] = encodeHistory(others + forVehicle)
@@ -89,6 +98,15 @@ class ParkingRepository(
                 ?.sortedByDescending { it.savedAtMillis }
                 ?: emptyList()
         }
+
+    override suspend fun removeHistoryEntry(entry: ParkingHistoryEntry) {
+        dataStore.edit { preferences ->
+            val history = preferences[HISTORY]?.let(::decodeHistory) ?: emptyList()
+            preferences[HISTORY] = encodeHistory(
+                history.filterNot { it.vehicleId == entry.vehicleId && it.lat == entry.lat && it.lng == entry.lng && it.savedAtMillis == entry.savedAtMillis }
+            )
+        }
+    }
 
     companion object {
         private val VEHICLES = stringPreferencesKey("vehicles")
@@ -145,7 +163,8 @@ class ParkingRepository(
                     entry.lat,
                     entry.lng,
                     entry.savedAtMillis,
-                    entry.accuracyMeters ?: ""
+                    entry.accuracyMeters ?: "",
+                    entry.notes ?: ""
                 ).joinToString(FIELD_SEPARATOR.toString())
             }
 
@@ -155,14 +174,15 @@ class ParkingRepository(
             } else {
                 raw.split(RECORD_SEPARATOR).mapNotNull { record ->
                     val fields = record.split(FIELD_SEPARATOR)
-                    if (fields.size != 5) return@mapNotNull null
+                    if (fields.size !in 5..6) return@mapNotNull null
                     runCatching {
                         ParkingHistoryEntry(
                             vehicleId = fields[0],
                             lat = fields[1].toDouble(),
                             lng = fields[2].toDouble(),
                             savedAtMillis = fields[3].toLong(),
-                            accuracyMeters = fields[4].takeIf { it.isNotEmpty() }?.toFloat()
+                            accuracyMeters = fields[4].takeIf { it.isNotEmpty() }?.toFloat(),
+                            notes = fields.getOrNull(5)?.takeIf { it.isNotEmpty() }
                         )
                     }.getOrNull()
                 }

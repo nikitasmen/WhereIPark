@@ -63,7 +63,8 @@ class MainActivity : ComponentActivity() {
                     onAddVehicle = viewModel::addVehicle,
                     onCancelAddingVehicle = viewModel::cancelAddingVehicle,
                     onUpdateVehicleDetails = viewModel::updateVehicleDetails,
-                    onRestoreHistorySpot = viewModel::restoreHistorySpot
+                    onRestoreHistorySpot = viewModel::restoreHistorySpot,
+                    onDeleteHistoryEntry = viewModel::deleteHistoryEntry
                 )
             }
         }
