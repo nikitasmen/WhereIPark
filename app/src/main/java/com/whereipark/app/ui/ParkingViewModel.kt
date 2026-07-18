@@ -119,11 +119,16 @@ class ParkingViewModel(
                     lat = entry.lat,
                     lng = entry.lng,
                     accuracyMeters = entry.accuracyMeters,
-                    savedAtMillis = nowMillis()
+                    savedAtMillis = nowMillis(),
+                    notes = entry.notes
                 ),
                 activate = true
             )
         }
+    }
+
+    fun deleteHistoryEntry(entry: ParkingHistoryEntry) {
+        viewModelScope.launch { parkingStore.removeHistoryEntry(entry) }
     }
 
     fun parkHere() {

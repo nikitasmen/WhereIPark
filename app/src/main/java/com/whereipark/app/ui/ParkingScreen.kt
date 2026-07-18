@@ -69,8 +69,8 @@ import com.whereipark.app.data.ParkingSpot
 import com.whereipark.app.routing.fetchWalkingRoute
 import com.whereipark.app.util.formatDistance
 import java.text.DateFormat
-import java.util.Date
 import kotlin.math.roundToInt
+import java.util.Date
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.osmdroid.util.GeoPoint
@@ -100,6 +100,7 @@ fun ParkingScreen(
     onCancelAddingVehicle: () -> Unit,
     onUpdateVehicleDetails: (String, String, String?) -> Unit,
     onRestoreHistorySpot: (ParkingHistoryEntry) -> Unit,
+    onDeleteHistoryEntry: (ParkingHistoryEntry) -> Unit,
     modifier: Modifier = Modifier,
     mapContent: @Composable BoxScope.(
         MapCameraRequest,
@@ -220,6 +221,7 @@ fun ParkingScreen(
                 onCancelAddingVehicle = onCancelAddingVehicle,
                 onUpdateVehicleDetails = onUpdateVehicleDetails,
                 onRestoreHistorySpot = onRestoreHistorySpot,
+                onDeleteHistoryEntry = onDeleteHistoryEntry,
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
@@ -320,6 +322,7 @@ private fun ParkingStatusPanel(
     onCancelAddingVehicle: () -> Unit,
     onUpdateVehicleDetails: (String, String, String?) -> Unit,
     onRestoreHistorySpot: (ParkingHistoryEntry) -> Unit,
+    onDeleteHistoryEntry: (ParkingHistoryEntry) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -361,7 +364,8 @@ private fun ParkingStatusPanel(
                             onToggleManualSpotSelection = onToggleManualSpotSelection,
                             onClearSpot = onClearSpot,
                             onUpdateVehicleDetails = onUpdateVehicleDetails,
-                            onRestoreHistorySpot = onRestoreHistorySpot
+                            onRestoreHistorySpot = onRestoreHistorySpot,
+                            onDeleteHistoryEntry = onDeleteHistoryEntry
                         )
 
                         "denied" -> PermissionContent(
@@ -499,11 +503,24 @@ private fun SavedSpotContent(
     onToggleManualSpotSelection: () -> Unit,
     onClearSpot: () -> Unit,
     onUpdateVehicleDetails: (String, String, String?) -> Unit,
-    onRestoreHistorySpot: (ParkingHistoryEntry) -> Unit
+    onRestoreHistorySpot: (ParkingHistoryEntry) -> Unit,
+    onDeleteHistoryEntry: (ParkingHistoryEntry) -> Unit
 ) {
     val spot = uiState.savedSpot ?: return
     val needsLocationPermission = uiState.permissionState == PermissionState.Denied
     var isEditing by remember { mutableStateOf(false) }
+    var isEditingNote by remember { mutableStateOf(false) }
+
+    if (isEditingNote) {
+        SpotNoteDialog(
+            currentNote = spot.notes.orEmpty(),
+            onConfirm = { note ->
+                onUpdateVehicleDetails(spot.id, spot.name, note.takeIf { it.isNotBlank() })
+                isEditingNote = false
+            },
+            onDismiss = { isEditingNote = false }
+        )
+    }
 
     if (isEditing) {
         EditVehicleDialog(
@@ -542,14 +559,14 @@ private fun SavedSpotContent(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            spot.notes?.let {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = spot.notes?.takeIf { it.isNotBlank() } ?: "Add a note…",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (spot.notes.isNullOrBlank()) MaterialTheme.colorScheme.outline
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clickable { isEditingNote = true }
+            )
         }
         IconButton(onClick = { isEditing = true }) {
             Icon(Icons.Default.Edit, contentDescription = "Edit car name and notes")
@@ -591,7 +608,8 @@ private fun SavedSpotContent(
     if (uiState.activeVehicleHistory.isNotEmpty()) {
         HistorySection(
             entries = uiState.activeVehicleHistory,
-            onRestore = onRestoreHistorySpot
+            onRestore = onRestoreHistorySpot,
+            onDelete = onDeleteHistoryEntry
         )
     }
 }
@@ -599,7 +617,8 @@ private fun SavedSpotContent(
 @Composable
 private fun HistorySection(
     entries: List<ParkingHistoryEntry>,
-    onRestore: (ParkingHistoryEntry) -> Unit
+    onRestore: (ParkingHistoryEntry) -> Unit,
+    onDelete: (ParkingHistoryEntry) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(
@@ -613,24 +632,69 @@ private fun HistorySection(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onRestore(entry) }
-                    .padding(vertical = 6.dp),
+                    .padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.savedAtMillis)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.notes?.takeIf { it.isNotBlank() } ?: "car",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.savedAtMillis)),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Icon(
                     Icons.Default.Place,
                     contentDescription = "Restore this spot",
                     modifier = Modifier.size(14.dp),
                     tint = MaterialTheme.colorScheme.primary
                 )
+                IconButton(
+                    onClick = { onDelete(entry) },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Delete history entry",
+                        modifier = Modifier.size(14.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun SpotNoteDialog(
+    currentNote: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var note by remember(currentNote) { mutableStateOf(currentNote) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Spot note") },
+        text = {
+            OutlinedTextField(
+                value = note,
+                onValueChange = { note = it },
+                label = { Text("Level, row, landmark…") },
+                minLines = 2
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(note) }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
 }
 
 @Composable
@@ -724,11 +788,7 @@ private fun buildSavedSpotSubtitle(uiState: ParkingUiState): String {
     val spot = uiState.savedSpot ?: return ""
     val savedTime = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(spot.savedAtMillis))
     val distance = formatDistance(uiState.distanceMeters)
-    val accuracy = spot.accuracyMeters?.let { "GPS +/- ${it.roundToInt()} m" }
 
-    return listOfNotNull(
-        distance,
-        "Saved $savedTime",
-        accuracy
-    ).joinToString(" | ")
+    val poorAccuracy = spot.accuracyMeters?.takeIf { it > 50f }?.let { "±${it.roundToInt()} m" }
+    return listOfNotNull(distance, poorAccuracy, "Saved $savedTime").joinToString(" | ")
 }
