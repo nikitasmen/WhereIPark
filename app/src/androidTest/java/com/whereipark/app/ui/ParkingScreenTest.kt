@@ -34,6 +34,7 @@ class ParkingScreenTest {
                     onCancelAddingVehicle = {},
                     onUpdateVehicleDetails = { _, _, _ -> },
                     onRestoreHistorySpot = { },
+                    onDeleteHistoryEntry = { },
                     mapContent = { _, _, _, _ -> Box(Modifier.fillMaxSize().testTag("map")) }
                 )
             }
@@ -59,6 +60,7 @@ class ParkingScreenTest {
                     onCancelAddingVehicle = {},
                     onUpdateVehicleDetails = { _, _, _ -> },
                     onRestoreHistorySpot = { },
+                    onDeleteHistoryEntry = { },
                     mapContent = { _, _, _, _ -> Box(Modifier.fillMaxSize().testTag("map")) }
                 )
             }
@@ -103,6 +105,7 @@ class ParkingScreenTest {
                     onCancelAddingVehicle = {},
                     onUpdateVehicleDetails = { _, _, _ -> },
                     onRestoreHistorySpot = { },
+                    onDeleteHistoryEntry = { },
                     mapContent = { _, _, _, _ -> Box(Modifier.fillMaxSize().testTag("map")) }
                 )
             }
@@ -150,6 +153,7 @@ class ParkingScreenTest {
                     onCancelAddingVehicle = {},
                     onUpdateVehicleDetails = { _, _, _ -> },
                     onRestoreHistorySpot = { },
+                    onDeleteHistoryEntry = { },
                     mapContent = { _, _, _, _ -> Box(Modifier.fillMaxSize().testTag("map")) }
                 )
             }
@@ -174,6 +178,7 @@ class ParkingScreenTest {
                     onCancelAddingVehicle = {},
                     onUpdateVehicleDetails = { _, _, _ -> },
                     onRestoreHistorySpot = { },
+                    onDeleteHistoryEntry = { },
                     mapContent = { _, _, _, _ -> Box(Modifier.fillMaxSize().testTag("map")) }
                 )
             }

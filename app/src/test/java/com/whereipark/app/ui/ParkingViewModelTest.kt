@@ -264,6 +264,8 @@ private class FakeParkingStore(
     override suspend fun setActive(id: String) {
         activeIdFlow.update { id }
     }
+
+    override suspend fun removeHistoryEntry(entry: com.whereipark.app.data.ParkingHistoryEntry) {}
 }
 
 private class FakeLocationProvider(
