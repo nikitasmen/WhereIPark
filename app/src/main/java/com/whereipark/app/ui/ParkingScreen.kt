@@ -104,6 +104,8 @@ fun ParkingScreen(
     modifier: Modifier = Modifier,
     onLinkCarBluetooth: (String, String?) -> Unit = { _, _ -> },
     onSignIn: () -> Unit = {},
+    availableUpdate: String? = null,
+    onInstallUpdate: () -> Unit = {},
     mapContent: @Composable BoxScope.(
         MapCameraRequest,
         Boolean,
@@ -226,6 +228,8 @@ fun ParkingScreen(
                 onDeleteHistoryEntry = onDeleteHistoryEntry,
                 onLinkCarBluetooth = onLinkCarBluetooth,
                 onSignIn = onSignIn,
+                availableUpdate = availableUpdate,
+                onInstallUpdate = onInstallUpdate,
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
@@ -329,6 +333,8 @@ private fun ParkingStatusPanel(
     onDeleteHistoryEntry: (ParkingHistoryEntry) -> Unit,
     onLinkCarBluetooth: (String, String?) -> Unit,
     onSignIn: () -> Unit,
+    availableUpdate: String?,
+    onInstallUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -416,6 +422,11 @@ private fun ParkingStatusPanel(
             if (uiState.isSyncSignedIn == false) {
                 TextButton(onClick = onSignIn, modifier = Modifier.fillMaxWidth()) {
                     Text("Sign in to sync with home server")
+                }
+            }
+            availableUpdate?.let { version ->
+                FilledTonalButton(onClick = onInstallUpdate, modifier = Modifier.fillMaxWidth()) {
+                    Text("Download version $version")
                 }
             }
             uiState.accuracyWarning?.let { MessageText(it) }
@@ -581,10 +592,6 @@ private fun SavedSpotContent(
                 modifier = Modifier.clickable { isEditingNote = true }
             )
         }
-        CarBluetoothButton(
-            linkedAddress = uiState.bluetoothLinks.entries.find { it.value == spot.id }?.key,
-            onLink = { address -> onLinkCarBluetooth(spot.id, address) }
-        )
         IconButton(onClick = { isEditing = true }) {
             Icon(Icons.Default.Edit, contentDescription = "Edit car name and notes")
         }
@@ -616,6 +623,11 @@ private fun SavedSpotContent(
             Text(if (uiState.isLocating) "Updating" else "Update")
         }
     }
+
+    CarBluetoothButton(
+        linkedAddress = uiState.bluetoothLinks.entries.find { it.value == spot.id }?.key,
+        onLink = { address -> onLinkCarBluetooth(spot.id, address) }
+    )
 
     ManualSpotButton(
         isChoosingParkingSpot = isChoosingParkingSpot,

@@ -5,8 +5,11 @@ import android.annotation.SuppressLint
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -21,8 +24,8 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,24 +42,59 @@ import androidx.core.content.ContextCompat
 
 /** Pick which paired Bluetooth device is this car; disconnecting from it auto-saves the spot. */
 @Composable
-fun CarBluetoothButton(linkedAddress: String?, onLink: (String?) -> Unit) {
+fun CarBluetoothButton(linkedAddress: String?, onLink: (String?) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var showPicker by remember { mutableStateOf(false) }
+    var permissionDenied by remember { mutableStateOf(false) }
     val backgroundLocationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         showPicker = granted
+        permissionDenied = !granted
     }
 
-    IconButton(onClick = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !context.has(Manifest.permission.BLUETOOTH_CONNECT)) {
-            bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
-        } else {
-            showPicker = true
-        }
-    }) {
+    // Name lookup needs BLUETOOTH_CONNECT; falls back to a generic label without it.
+    val linkedName = linkedAddress?.let { address ->
+        remember(address, showPicker) { context.pairedDevices().find { it.first == address }?.second }
+    }
+
+    OutlinedButton(
+        onClick = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !context.has(Manifest.permission.BLUETOOTH_CONNECT)) {
+                bluetoothLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            } else {
+                showPicker = true
+            }
+        },
+        modifier = modifier.fillMaxWidth()
+    ) {
         Icon(
             if (linkedAddress != null) Icons.Default.BluetoothConnected else Icons.Default.Bluetooth,
-            contentDescription = "Link car Bluetooth"
+            contentDescription = null
+        )
+        Spacer(Modifier.size(8.dp))
+        Text(
+            when {
+                linkedAddress == null -> "Connect car Bluetooth"
+                linkedName != null -> "Linked to $linkedName"
+                else -> "Car Bluetooth linked"
+            }
+        )
+    }
+
+    if (permissionDenied) {
+        AlertDialog(
+            onDismissRequest = { permissionDenied = false },
+            title = { Text("Nearby devices permission needed") },
+            text = { Text("To see your car's Bluetooth, allow \"Nearby devices\" in this app's settings.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    permissionDenied = false
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                    )
+                }) { Text("Open settings") }
+            },
+            dismissButton = { TextButton(onClick = { permissionDenied = false }) { Text("Not now") } }
         )
     }
 
@@ -71,7 +109,11 @@ fun CarBluetoothButton(linkedAddress: String?, onLink: (String?) -> Unit) {
                     "Leaving this device saves the spot automatically. Location must be set to \"Allow all the time\".",
                     style = MaterialTheme.typography.bodySmall
                 )
-                if (devices.isEmpty()) Text("No paired devices. Pair the car in Android settings first.")
+                if (devices.isEmpty()) Text("No paired devices. Pair the car with this phone first.")
+                TextButton(onClick = {
+                    showPicker = false
+                    context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                }) { Text("Open Bluetooth settings") }
                 devices.forEach { (address, name) ->
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -22,6 +23,8 @@ import com.whereipark.app.ui.ParkingScreen
 import com.whereipark.app.ui.ParkingViewModel
 import com.whereipark.app.ui.ParkingViewModelFactory
 import com.whereipark.app.ui.WhereIParkTheme
+import com.whereipark.app.update.AppUpdate
+import com.whereipark.app.update.fetchAppUpdate
 import com.whereipark.app.util.hasLocationPermission
 
 class MainActivity : ComponentActivity() {
@@ -41,6 +44,10 @@ class MainActivity : ComponentActivity() {
             val context = LocalContext.current
             LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.syncWithServer() }
             val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+            // Debug builds are signed with a different key and can't install the release APK.
+            val update by produceState<AppUpdate?>(null) {
+                if (!BuildConfig.DEBUG) value = fetchAppUpdate(BuildConfig.VERSION_NAME)
+            }
             val locationPermissions = arrayOf(
                 android.Manifest.permission.ACCESS_FINE_LOCATION,
                 android.Manifest.permission.ACCESS_COARSE_LOCATION
@@ -77,7 +84,10 @@ class MainActivity : ComponentActivity() {
                         viewModel.signIn(deviceName = Build.MODEL) { url ->
                             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                         }
-                    }
+                    },
+                    availableUpdate = update?.version,
+                    // ponytail: the browser downloads the APK and the user taps it to install; in-app install needs FileProvider + REQUEST_INSTALL_PACKAGES
+                    onInstallUpdate = { update?.let { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it.apkUrl))) } }
                 )
             }
         }

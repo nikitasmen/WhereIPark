@@ -1,6 +1,6 @@
 import java.util.Properties
 
-// park.serverUrl in local.properties. Empty = app stays local-only. No secrets: each device signs in.
+// park.serverUrl in local.properties (or PARK_SERVER_URL on CI). Empty = app stays local-only. No secrets: each device signs in.
 val localProperties = Properties().apply {
     rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use(::load)
 }
@@ -19,16 +19,30 @@ android {
         applicationId = "com.whereipark.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        // CI passes these from the release tag: -PversionName=1.2.0 -PversionCode=<run number>
+        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 1
+        versionName = project.findProperty("versionName") as String? ?: "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "PARK_SERVER_URL", "\"${localProperties.getProperty("park.serverUrl", "")}\"")
+        buildConfigField("String", "PARK_SERVER_URL", "\"${localProperties.getProperty("park.serverUrl") ?: System.getenv("PARK_SERVER_URL") ?: ""}\"")
+    }
+
+    // CI decodes the keystore from secrets. Same key every release, or phones refuse the update.
+    signingConfigs {
+        create("release") {
+            System.getenv("KEYSTORE_FILE")?.let { path ->
+                storeFile = file(path)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KEY_ALIAS")
+                keyPassword = System.getenv("KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release").takeIf { it.storeFile != null }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
