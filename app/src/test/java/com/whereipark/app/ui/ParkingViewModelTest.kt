@@ -266,6 +266,10 @@ private class FakeParkingStore(
     }
 
     override suspend fun removeHistoryEntry(entry: com.whereipark.app.data.ParkingHistoryEntry) {}
+
+    override val bluetoothLinks: Flow<Map<String, String>> = MutableStateFlow(emptyMap())
+
+    override suspend fun setBluetoothLink(vehicleId: String, address: String?) {}
 }
 
 private class FakeLocationProvider(

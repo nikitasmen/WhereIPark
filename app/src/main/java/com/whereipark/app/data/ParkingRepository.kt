@@ -18,6 +18,11 @@ interface ParkingStore {
     suspend fun setActive(id: String)
     fun historyFor(vehicleId: String): Flow<List<ParkingHistoryEntry>>
     suspend fun removeHistoryEntry(entry: ParkingHistoryEntry)
+
+    /** Car Bluetooth address -> vehicle id. */
+    val bluetoothLinks: Flow<Map<String, String>>
+    /** One car device per vehicle; null unlinks. */
+    suspend fun setBluetoothLink(vehicleId: String, address: String?)
 }
 
 private val Context.parkingDataStore by preferencesDataStore(name = "parking_spot")
@@ -108,7 +113,20 @@ class ParkingRepository(
         }
     }
 
+    override val bluetoothLinks: Flow<Map<String, String>> = dataStore.data.map { preferences ->
+        preferences[BLUETOOTH_LINKS]?.let(::decodeLinks) ?: emptyMap()
+    }
+
+    override suspend fun setBluetoothLink(vehicleId: String, address: String?) {
+        dataStore.edit { preferences ->
+            val links = (preferences[BLUETOOTH_LINKS]?.let(::decodeLinks) ?: emptyMap())
+                .filter { (linkedAddress, linkedVehicle) -> linkedVehicle != vehicleId && linkedAddress != address }
+            preferences[BLUETOOTH_LINKS] = encodeLinks(if (address == null) links else links + (address to vehicleId))
+        }
+    }
+
     companion object {
+        private val BLUETOOTH_LINKS = stringPreferencesKey("bluetooth_links")
         private val VEHICLES = stringPreferencesKey("vehicles")
         private val ACTIVE_VEHICLE_ID = stringPreferencesKey("active_vehicle_id")
         private val HISTORY = stringPreferencesKey("history")
@@ -155,6 +173,15 @@ class ParkingRepository(
                     }.getOrNull()
                 }
             }
+
+        private fun encodeLinks(links: Map<String, String>): String =
+            links.entries.joinToString(RECORD_SEPARATOR.toString()) { "${it.key}$FIELD_SEPARATOR${it.value}" }
+
+        private fun decodeLinks(raw: String): Map<String, String> =
+            if (raw.isEmpty()) emptyMap()
+            else raw.split(RECORD_SEPARATOR).mapNotNull { record ->
+                record.split(FIELD_SEPARATOR).takeIf { it.size == 2 }?.let { (address, vehicleId) -> address to vehicleId }
+            }.toMap()
 
         private fun encodeHistory(entries: List<ParkingHistoryEntry>): String =
             entries.joinToString(RECORD_SEPARATOR.toString()) { entry ->

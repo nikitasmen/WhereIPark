@@ -169,4 +169,20 @@ class ParkingRepositoryTest {
         assertTrue(repository.historyFor("v1").first().isEmpty())
         assertEquals(1, repository.historyFor("v2").first().size)
     }
+
+    @Test
+    fun bluetoothLinkIsOneDevicePerVehicle() = runTest {
+        val repository = ParkingRepository(newDataStore())
+
+        repository.setBluetoothLink("vehicle-1", "AA:AA")
+        repository.setBluetoothLink("vehicle-2", "BB:BB")
+        repository.setBluetoothLink("vehicle-1", "CC:CC") // relink replaces the old device
+        assertEquals(mapOf("BB:BB" to "vehicle-2", "CC:CC" to "vehicle-1"), repository.bluetoothLinks.first())
+
+        repository.setBluetoothLink("vehicle-2", "CC:CC") // a device belongs to one vehicle
+        assertEquals(mapOf("CC:CC" to "vehicle-2"), repository.bluetoothLinks.first())
+
+        repository.setBluetoothLink("vehicle-2", null)
+        assertEquals(emptyMap<String, String>(), repository.bluetoothLinks.first())
+    }
 }

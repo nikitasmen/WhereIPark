@@ -102,6 +102,8 @@ fun ParkingScreen(
     onRestoreHistorySpot: (ParkingHistoryEntry) -> Unit,
     onDeleteHistoryEntry: (ParkingHistoryEntry) -> Unit,
     modifier: Modifier = Modifier,
+    onLinkCarBluetooth: (String, String?) -> Unit = { _, _ -> },
+    onSignIn: () -> Unit = {},
     mapContent: @Composable BoxScope.(
         MapCameraRequest,
         Boolean,
@@ -222,6 +224,8 @@ fun ParkingScreen(
                 onUpdateVehicleDetails = onUpdateVehicleDetails,
                 onRestoreHistorySpot = onRestoreHistorySpot,
                 onDeleteHistoryEntry = onDeleteHistoryEntry,
+                onLinkCarBluetooth = onLinkCarBluetooth,
+                onSignIn = onSignIn,
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
@@ -323,6 +327,8 @@ private fun ParkingStatusPanel(
     onUpdateVehicleDetails: (String, String, String?) -> Unit,
     onRestoreHistorySpot: (ParkingHistoryEntry) -> Unit,
     onDeleteHistoryEntry: (ParkingHistoryEntry) -> Unit,
+    onLinkCarBluetooth: (String, String?) -> Unit,
+    onSignIn: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -365,7 +371,8 @@ private fun ParkingStatusPanel(
                             onClearSpot = onClearSpot,
                             onUpdateVehicleDetails = onUpdateVehicleDetails,
                             onRestoreHistorySpot = onRestoreHistorySpot,
-                            onDeleteHistoryEntry = onDeleteHistoryEntry
+                            onDeleteHistoryEntry = onDeleteHistoryEntry,
+                            onLinkCarBluetooth = onLinkCarBluetooth
                         )
 
                         "denied" -> PermissionContent(
@@ -405,6 +412,11 @@ private fun ParkingStatusPanel(
 
             if (isChoosingParkingSpot) {
                 MessageText("Tap the map to place the parked car pin.")
+            }
+            if (uiState.isSyncSignedIn == false) {
+                TextButton(onClick = onSignIn, modifier = Modifier.fillMaxWidth()) {
+                    Text("Sign in to sync with home server")
+                }
             }
             uiState.accuracyWarning?.let { MessageText(it) }
             uiState.errorMessage?.let { ErrorText(it) }
@@ -504,7 +516,8 @@ private fun SavedSpotContent(
     onClearSpot: () -> Unit,
     onUpdateVehicleDetails: (String, String, String?) -> Unit,
     onRestoreHistorySpot: (ParkingHistoryEntry) -> Unit,
-    onDeleteHistoryEntry: (ParkingHistoryEntry) -> Unit
+    onDeleteHistoryEntry: (ParkingHistoryEntry) -> Unit,
+    onLinkCarBluetooth: (String, String?) -> Unit
 ) {
     val spot = uiState.savedSpot ?: return
     val needsLocationPermission = uiState.permissionState == PermissionState.Denied
@@ -568,6 +581,10 @@ private fun SavedSpotContent(
                 modifier = Modifier.clickable { isEditingNote = true }
             )
         }
+        CarBluetoothButton(
+            linkedAddress = uiState.bluetoothLinks.entries.find { it.value == spot.id }?.key,
+            onLink = { address -> onLinkCarBluetooth(spot.id, address) }
+        )
         IconButton(onClick = { isEditing = true }) {
             Icon(Icons.Default.Edit, contentDescription = "Edit car name and notes")
         }

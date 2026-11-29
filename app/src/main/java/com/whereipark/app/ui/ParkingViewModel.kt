@@ -6,6 +6,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import com.whereipark.app.data.ParkingHistoryEntry
 import com.whereipark.app.data.ParkingSpot
 import com.whereipark.app.data.ParkingStore
+import com.whereipark.app.data.ParkingSync
 import com.whereipark.app.location.LocationProvider
 import com.whereipark.app.location.LocationSnapshot
 import com.whereipark.app.util.distanceMeters
@@ -13,6 +14,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
@@ -35,7 +37,10 @@ data class ParkingUiState(
     val isLocating: Boolean = false,
     val errorMessage: String? = null,
     val accuracyWarning: String? = null,
-    val activeVehicleHistory: List<ParkingHistoryEntry> = emptyList()
+    val activeVehicleHistory: List<ParkingHistoryEntry> = emptyList(),
+    val bluetoothLinks: Map<String, String> = emptyMap(),
+    /** null = no park server configured. */
+    val isSyncSignedIn: Boolean? = null
 ) {
     val savedSpot: ParkingSpot? get() = vehicles.find { it.id == activeVehicleId }
 }
@@ -44,6 +49,7 @@ data class ParkingUiState(
 class ParkingViewModel(
     private val parkingStore: ParkingStore,
     private val locationProvider: LocationProvider,
+    private val sync: ParkingSync? = null,
     private val nowMillis: () -> Long = System::currentTimeMillis
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(ParkingUiState())
@@ -68,6 +74,49 @@ class ParkingViewModel(
                 .collect { history ->
                     _uiState.update { it.copy(activeVehicleHistory = history) }
                 }
+        }
+        viewModelScope.launch {
+            parkingStore.bluetoothLinks.collect { links ->
+                _uiState.update { it.copy(bluetoothLinks = links) }
+            }
+        }
+        sync?.let { sync ->
+            viewModelScope.launch {
+                sync.isSignedIn.collect { signedIn -> _uiState.update { it.copy(isSyncSignedIn = signedIn) } }
+            }
+        }
+    }
+
+    fun signIn(deviceName: String, openBrowser: (String) -> Unit) {
+        val sync = sync ?: return
+        viewModelScope.launch { openBrowser(sync.loginUrl(deviceName)) }
+    }
+
+    fun completeSignIn(code: String) {
+        val sync = sync ?: return
+        viewModelScope.launch {
+            runCatching { sync.completeLogin(code) }
+                .onSuccess { syncWithServer() }
+                .onFailure { _uiState.update { it.copy(errorMessage = "Sign-in to the park server failed. Try again.") } }
+        }
+    }
+
+    /** Pull the spot the phone saved in the background / on another device; retry failed uploads. */
+    fun syncWithServer() {
+        val sync = sync ?: return
+        viewModelScope.launch { runCatching { sync.sync(parkingStore) } }
+    }
+
+    fun linkCarBluetooth(vehicleId: String, address: String?) {
+        viewModelScope.launch { parkingStore.setBluetoothLink(vehicleId, address) }
+    }
+
+    private suspend fun saveAndUpload(spot: ParkingSpot, activate: Boolean = true) {
+        parkingStore.save(spot, activate)
+        val sync = sync ?: return
+        // Upload what was stored (the store may merge notes); a failure is retried by syncWithServer().
+        viewModelScope.launch {
+            runCatching { parkingStore.vehicles.first().find { it.id == spot.id }?.let { sync.push(it) } }
         }
     }
 
@@ -104,7 +153,7 @@ class ParkingViewModel(
         if (trimmedName.isEmpty()) return
         val spot = _uiState.value.vehicles.find { it.id == id } ?: return
         viewModelScope.launch {
-            parkingStore.save(
+            saveAndUpload(
                 spot.copy(name = trimmedName, notes = notes?.trim()?.takeIf { it.isNotEmpty() }),
                 activate = false
             )
@@ -114,7 +163,7 @@ class ParkingViewModel(
     fun restoreHistorySpot(entry: ParkingHistoryEntry) {
         val vehicle = _uiState.value.vehicles.find { it.id == entry.vehicleId } ?: return
         viewModelScope.launch {
-            parkingStore.save(
+            saveAndUpload(
                 vehicle.copy(
                     lat = entry.lat,
                     lng = entry.lng,
@@ -147,7 +196,7 @@ class ParkingViewModel(
             runCatching { locationProvider.getCurrentLocation() }
                 .onSuccess { location ->
                     val spot = buildSpot(lat = location.lat, lng = location.lng, accuracyMeters = location.accuracyMeters)
-                    parkingStore.save(spot)
+                    saveAndUpload(spot)
                     _uiState.update {
                         it.copy(
                             currentLocation = location,
@@ -171,7 +220,7 @@ class ParkingViewModel(
     fun setManualSpot(lat: Double, lng: Double) {
         viewModelScope.launch {
             val spot = buildSpot(lat = lat, lng = lng, accuracyMeters = null)
-            parkingStore.save(spot)
+            saveAndUpload(spot)
             _uiState.update {
                 it.copy(
                     isLocating = false,
@@ -187,6 +236,7 @@ class ParkingViewModel(
         viewModelScope.launch {
             val id = _uiState.value.activeVehicleId ?: return@launch
             parkingStore.remove(id)
+            sync?.let { launch { runCatching { it.delete(id) } } }
             _uiState.update {
                 it.copy(errorMessage = null, accuracyWarning = null).withCalculatedDistance()
             }
