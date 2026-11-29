@@ -1,0 +1,67 @@
+# Run: python3 backend/test_server.py
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import urllib.request
+from http.server import HTTPServer
+
+os.environ["PARK_DATA"] = tempfile.mkdtemp()
+sys.path.insert(0, os.path.dirname(__file__))
+import server  # noqa: E402
+
+srv = HTTPServer(("127.0.0.1", 0), server.Handler)
+threading.Thread(target=srv.serve_forever, daemon=True).start()
+base = f"http://127.0.0.1:{srv.server_port}"
+
+
+def call(method, path, body=None, token=None):
+    req = urllib.request.Request(base + path, method=method, data=None if body is None else json.dumps(body).encode())
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req) as r:
+            raw = r.read().decode()
+            return r.status, json.loads(raw) if raw and r.headers["Content-Type"] == "application/json" else raw
+    except urllib.error.HTTPError as e:
+        return e.code, None
+
+
+def login_code(verifier):
+    status, page = call("GET", f"/login?challenge={server.sha(verifier)}&device=Pixel")
+    assert status == 200
+    return re.search(r'whereipark://auth\?code=([A-Za-z0-9_-]+)', page)[1]
+
+
+# Sign-in: wrong verifier fails and burns the code; right verifier gets a token; codes are one-time.
+assert call("GET", "/login?challenge=short")[0] == 400
+assert call("POST", "/token", {"code": login_code("v" * 43), "verifier": "wrong"})[0] == 400
+code = login_code("v" * 43)
+status, body = call("POST", "/token", {"code": code, "verifier": "v" * 43})
+assert status == 200
+token = body["token"]
+assert call("POST", "/token", {"code": code, "verifier": "v" * 43})[0] == 400
+assert token not in open(os.path.join(os.environ["PARK_DATA"], "tokens.json")).read()  # stored hashed
+
+# Spots
+spot = {"id": "vehicle-1", "name": "Car 1", "lat": 37.9, "lng": 23.7, "savedAtMillis": 1, "accuracyMeters": 5.0}
+assert call("GET", "/spots")[0] == 401
+assert call("GET", "/spots", token="wrong")[0] == 401
+assert call("GET", "/spots", token=token) == (200, {})
+assert call("PUT", "/spots/vehicle-1", spot, token=token)[0] == 204
+assert call("PUT", "/spots/vehicle-1", spot, token=token)[0] == 204  # retry is harmless
+assert call("GET", "/spots", token=token) == (200, {"vehicle-1": spot})
+assert call("PUT", "/spots/vehicle-2", spot, token=token)[0] == 400  # id mismatch
+assert call("PUT", "/spots/vehicle-1", {**spot, "lat": 999}, token=token)[0] == 400
+assert call("DELETE", "/spots/vehicle-1", token=token)[0] == 204
+assert call("GET", "/spots", token=token) == (200, {})
+
+# Expiry
+tokens = server.load(server.TOKENS)
+for entry in tokens.values():
+    entry["expires"] = 0
+server.store(server.TOKENS, tokens)
+assert call("GET", "/spots", token=token)[0] == 401
+print("ok")
