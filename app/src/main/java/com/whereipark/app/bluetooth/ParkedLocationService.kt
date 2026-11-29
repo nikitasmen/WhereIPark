@@ -37,6 +37,7 @@ class ParkedLocationService : Service() {
                 saveParkedSpot(vehicleId)
             } catch (e: Exception) {
                 Log.w(TAG, "Could not save parked spot", e)
+                ParkNotifications.failed(applicationContext)
             } finally {
                 stopSelf(startId)
             }
@@ -62,6 +63,7 @@ class ParkedLocationService : Service() {
             notes = null // the old note belongs to the old spot, which moves to history
         )
         repository.save(spot, activate = true)
+        ParkNotifications.saved(applicationContext, vehicle.name)
         // No signal underground, or signed out? The upload is retried by the app's sync on next open.
         ParkingSync.create(applicationContext)?.push(spot)
     }

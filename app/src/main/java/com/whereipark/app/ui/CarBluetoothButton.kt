@@ -47,6 +47,15 @@ fun CarBluetoothButton(linkedAddress: String?, onLink: (String?) -> Unit, modifi
     var showPicker by remember { mutableStateOf(false) }
     var permissionDenied by remember { mutableStateOf(false) }
     val backgroundLocationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    fun requestBackgroundLocation() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !context.has(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+            backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        }
+    }
+    // Asked first, one dialog at a time; then background location.
+    val notificationLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        requestBackgroundLocation()
+    }
     val bluetoothLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         showPicker = granted
         permissionDenied = !granted
@@ -122,10 +131,12 @@ fun CarBluetoothButton(linkedAddress: String?, onLink: (String?) -> Unit, modifi
                             .clickable {
                                 onLink(address)
                                 showPicker = false
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                                    !context.has(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !context.has(Manifest.permission.POST_NOTIFICATIONS)
                                 ) {
-                                    backgroundLocationLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                                    notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    requestBackgroundLocation()
                                 }
                             }
                             .padding(vertical = 8.dp)
