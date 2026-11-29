@@ -39,6 +39,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          : "${KEYSTORE_BASE64:?secret missing}" "${KEYSTORE_PASSWORD:?secret missing}" "${KEY_ALIAS:?secret missing}" "${KEY_PASSWORD:?secret missing}"
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
           ./gradlew assembleRelease -PversionName="${GITHUB_REF_NAME#v}" -PversionCode="${{ github.run_number }}"
