@@ -10,6 +10,23 @@ A native Android app for saving one local parking location and finding it later 
 - Shows the distance back to the saved spot.
 - Opens the saved spot in any installed maps app through a standard `geo:` intent.
 
+## Auto-save when you leave the car (optional)
+
+Tap the Bluetooth icon on a saved car and pick the car's paired device (CarPlay/Android Auto/radio).
+When the phone disconnects from it, a short foreground service takes one GPS fix, saves it and
+uploads it to the sync server in `backend/` (deployed on the Pi as a Docker container). The app pulls from the server on every open,
+and retries uploads that failed (e.g. no signal underground).
+
+Needs location set to **Allow all the time**. To enable the server, add to `local.properties`:
+
+```properties
+park.serverUrl=https://park.nikmen.duckdns.org:8443
+```
+
+Then tap **Sign in to sync with home server** in the app: Google SSO in the browser hands the app
+its own token (PKCE, stored hashed on the server, expires after 30 days unused). Without the URL the
+app stays local-only.
+
 ## Tech stack
 
 - Kotlin
