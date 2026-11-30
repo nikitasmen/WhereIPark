@@ -1,5 +1,6 @@
 # Run: python3 backend/test_server.py
 import json
+import socket
 import os
 import re
 import sys
@@ -12,6 +13,7 @@ os.environ["PARK_DATA"] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.dirname(__file__))
 import server  # noqa: E402
 
+server.Handler.timeout = 0.5
 srv = HTTPServer(("127.0.0.1", 0), server.Handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{srv.server_port}"
@@ -57,6 +59,18 @@ assert call("PUT", "/spots/vehicle-2", spot, token=token)[0] == 400  # id mismat
 assert call("PUT", "/spots/vehicle-1", {**spot, "lat": 999}, token=token)[0] == 400
 assert call("DELETE", "/spots/vehicle-1", token=token)[0] == 204
 assert call("GET", "/spots", token=token) == (200, {})
+
+assert call("PUT", "/spots/vehicle-1", {**spot, "savedAtMillis": float("inf")}, token=token)[0] == 400  # Infinity
+for i in range(server.MAX_SPOTS):
+    assert call("PUT", f"/spots/v{i}", {**spot, "id": f"v{i}"}, token=token)[0] == 204
+assert call("PUT", "/spots/one-too-many", {**spot, "id": "one-too-many"}, token=token)[0] == 409
+assert call("PUT", "/spots/v0", {**spot, "id": "v0"}, token=token)[0] == 204  # replacing an existing one still works
+
+# A client that stalls mid-body times out instead of hanging the single-threaded server.
+stalled = socket.create_connection(("127.0.0.1", srv.server_port))
+stalled.sendall(b"POST /token HTTP/1.1\r\nHost: x\r\nContent-Length: 4000\r\n\r\n{")
+assert call("GET", "/spots", token=token)[0] == 200
+stalled.close()
 
 # Expiry
 tokens = server.load(server.TOKENS)

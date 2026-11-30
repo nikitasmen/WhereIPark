@@ -28,6 +28,7 @@ TOKENS = "tokens.json"
 TOKEN_TTL = 30 * 86400  # unused for 30 days -> signed out
 CODE_TTL = 120
 ID_PATH = re.compile(r"^/spots/([A-Za-z0-9_-]{1,64})$")
+MAX_SPOTS = 50  # caps disk use; far above any real number of vehicles
 CHALLENGE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # base64url(sha256)
 
 codes = {}  # one-time login codes: code -> (challenge, device, expires). Memory only: they live 2 minutes.
@@ -67,6 +68,10 @@ def valid_spot(vid, s):
     )
 
 
+def reject_constant(name):
+    raise ValueError(name)  # NaN/Infinity: json.loads accepts them, but they'd be stored as invalid JSON
+
+
 LOGIN_PAGE = """<!doctype html><meta name="viewport" content="width=device-width"><title>Where I Park</title>
 <p style="font:1.2em sans-serif;text-align:center;margin-top:3em">
 <a href="{href}">Open Where I Park to finish signing in</a></p>
@@ -74,6 +79,8 @@ LOGIN_PAGE = """<!doctype html><meta name="viewport" content="width=device-width
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10  # single-threaded: a client that stalls mid-request must not hang everyone else
+
     def reply(self, code, body=None, content_type="application/json"):
         raw = b"" if body is None else (body.encode() if isinstance(body, str) else json.dumps(body).encode())
         self.send_response(code)
@@ -88,8 +95,8 @@ class Handler(BaseHTTPRequestHandler):
         if not 0 < length <= 4096:
             return None
         try:
-            return json.loads(self.rfile.read(length))
-        except ValueError:
+            return json.loads(self.rfile.read(length), parse_constant=reject_constant)
+        except (ValueError, OSError):  # bad JSON, NaN/Infinity, or the client timed out
             return None
 
     def authorized(self):
@@ -154,6 +161,8 @@ class Handler(BaseHTTPRequestHandler):
         if not m or not valid_spot(m[1], spot):
             return self.reply(400)
         spots = load(SPOTS)
+        if m[1] not in spots and len(spots) >= MAX_SPOTS:
+            return self.reply(409, {"error": "too many vehicles"})
         spots[m[1]] = spot
         store(SPOTS, spots)
         self.reply(204)
