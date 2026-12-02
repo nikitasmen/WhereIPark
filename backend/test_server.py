@@ -6,15 +6,16 @@ import re
 import sys
 import tempfile
 import threading
+import time
 import urllib.request
-from http.server import HTTPServer
+from http.server import ThreadingHTTPServer
 
 os.environ["PARK_DATA"] = tempfile.mkdtemp()
 sys.path.insert(0, os.path.dirname(__file__))
 import server  # noqa: E402
 
 server.Handler.timeout = 0.5
-srv = HTTPServer(("127.0.0.1", 0), server.Handler)
+srv = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 base = f"http://127.0.0.1:{srv.server_port}"
 
@@ -66,11 +67,24 @@ for i in range(server.MAX_SPOTS):
 assert call("PUT", "/spots/one-too-many", {**spot, "id": "one-too-many"}, token=token)[0] == 409
 assert call("PUT", "/spots/v0", {**spot, "id": "v0"}, token=token)[0] == 204  # replacing an existing one still works
 
-# A client that stalls mid-body times out instead of hanging the single-threaded server.
+# A client that stalls mid-body (unauthenticated /token) blocks no one: others are served well before its timeout.
+server.Handler.timeout = 5
 stalled = socket.create_connection(("127.0.0.1", srv.server_port))
 stalled.sendall(b"POST /token HTTP/1.1\r\nHost: x\r\nContent-Length: 4000\r\n\r\n{")
+started = time.monotonic()
 assert call("GET", "/spots", token=token)[0] == 200
+assert time.monotonic() - started < 1, "a stalled client blocked the server"
 stalled.close()
+server.Handler.timeout = 0.5
+
+# Parallel writers don't corrupt the JSON files (lock around load/store).
+writers = [threading.Thread(target=call, args=("PUT", f"/spots/v{i}", {**spot, "id": f"v{i}", "savedAtMillis": 2}, token)) for i in range(30)]
+for t in writers:
+    t.start()
+for t in writers:
+    t.join()
+status, spots = call("GET", "/spots", token=token)
+assert status == 200 and all(spots[f"v{i}"]["savedAtMillis"] == 2 for i in range(30))  # no lost updates
 
 # Expiry
 tokens = server.load(server.TOKENS)

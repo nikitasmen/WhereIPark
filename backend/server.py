@@ -17,9 +17,10 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from html import escape
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
 DATA_DIR = os.environ.get("PARK_DATA", "/data")
@@ -32,6 +33,7 @@ MAX_SPOTS = 50  # caps disk use; far above any real number of vehicles
 CHALLENGE = re.compile(r"^[A-Za-z0-9_-]{43}$")  # base64url(sha256)
 
 codes = {}  # one-time login codes: code -> (challenge, device, expires). Memory only: they live 2 minutes.
+lock = threading.Lock()  # guards codes + the JSON files. Never held during network I/O, so a slow client blocks no one.
 
 
 def b64(raw):
@@ -79,7 +81,7 @@ LOGIN_PAGE = """<!doctype html><meta name="viewport" content="width=device-width
 
 
 class Handler(BaseHTTPRequestHandler):
-    timeout = 10  # single-threaded: a client that stalls mid-request must not hang everyone else
+    timeout = 10  # a client that stalls mid-request gives up its thread after this
 
     def reply(self, code, body=None, content_type="application/json"):
         raw = b"" if body is None else (body.encode() if isinstance(body, str) else json.dumps(body).encode())
@@ -103,13 +105,14 @@ class Handler(BaseHTTPRequestHandler):
         header = self.headers.get("Authorization", "")
         if header.startswith("Bearer "):
             now = time.time()
-            tokens = load(TOKENS)
-            entry = tokens.get(sha(header[7:]))
-            if entry and entry["expires"] > now:
-                if entry["expires"] - now < TOKEN_TTL - 86400:  # slide the expiry, at most one write a day
-                    entry["expires"] = now + TOKEN_TTL
-                    store(TOKENS, {k: v for k, v in tokens.items() if v["expires"] > now})
-                return True
+            with lock:
+                tokens = load(TOKENS)
+                entry = tokens.get(sha(header[7:]))
+                if entry and entry["expires"] > now:
+                    if entry["expires"] - now < TOKEN_TTL - 86400:  # slide the expiry, at most one write a day
+                        entry["expires"] = now + TOKEN_TTL
+                        store(TOKENS, {k: v for k, v in tokens.items() if v["expires"] > now})
+                    return True
         self.reply(401, {"error": "unauthorized"})
         return False
 
@@ -121,7 +124,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if url.path != "/spots":
             return self.reply(404)
-        self.reply(200, load(SPOTS))
+        with lock:
+            spots = load(SPOTS)
+        self.reply(200, spots)
 
     def login(self, query):
         # Only reachable after Google SSO: Caddy runs forward_auth for park's /login.
@@ -130,10 +135,11 @@ class Handler(BaseHTTPRequestHandler):
         if not CHALLENGE.match(challenge):
             return self.reply(400)
         now = time.time()
-        for c in [c for c, (_, _, exp) in codes.items() if exp < now]:
-            del codes[c]
         code = b64(secrets.token_bytes(32))
-        codes[code] = (challenge, device, now + CODE_TTL)
+        with lock:
+            for c in [c for c, (_, _, exp) in codes.items() if exp < now]:
+                del codes[c]
+            codes[code] = (challenge, device, now + CODE_TTL)
         href = "whereipark://auth?code=" + quote(code)
         self.reply(200, LOGIN_PAGE.format(href=escape(href), js=json.dumps(href)), "text/html; charset=utf-8")
 
@@ -143,14 +149,16 @@ class Handler(BaseHTTPRequestHandler):
         body = self.read_json()
         if not isinstance(body, dict) or not isinstance(body.get("code"), str) or not isinstance(body.get("verifier"), str):
             return self.reply(400)
-        entry = codes.pop(body["code"], None)  # one-time, even on a failed attempt
+        with lock:
+            entry = codes.pop(body["code"], None)  # one-time, even on a failed attempt
         if not entry or entry[2] < time.time() or not hmac.compare_digest(sha(body["verifier"]), entry[0]):
             return self.reply(400, {"error": "invalid code"})
         token = b64(secrets.token_bytes(32))
         now = time.time()
-        tokens = {k: v for k, v in load(TOKENS).items() if v["expires"] > now}
-        tokens[sha(token)] = {"device": entry[1], "created": int(now), "expires": now + TOKEN_TTL}
-        store(TOKENS, tokens)
+        with lock:
+            tokens = {k: v for k, v in load(TOKENS).items() if v["expires"] > now}
+            tokens[sha(token)] = {"device": entry[1], "created": int(now), "expires": now + TOKEN_TTL}
+            store(TOKENS, tokens)
         self.reply(200, {"token": token})
 
     def do_PUT(self):
@@ -160,11 +168,14 @@ class Handler(BaseHTTPRequestHandler):
         spot = self.read_json()
         if not m or not valid_spot(m[1], spot):
             return self.reply(400)
-        spots = load(SPOTS)
-        if m[1] not in spots and len(spots) >= MAX_SPOTS:
+        with lock:
+            spots = load(SPOTS)
+            full = m[1] not in spots and len(spots) >= MAX_SPOTS
+            if not full:
+                spots[m[1]] = spot
+                store(SPOTS, spots)
+        if full:
             return self.reply(409, {"error": "too many vehicles"})
-        spots[m[1]] = spot
-        store(SPOTS, spots)
         self.reply(204)
 
     def do_DELETE(self):
@@ -173,12 +184,13 @@ class Handler(BaseHTTPRequestHandler):
         m = ID_PATH.match(self.path)
         if not m:
             return self.reply(404)
-        spots = load(SPOTS)
-        if spots.pop(m[1], None) is not None:
-            store(SPOTS, spots)
+        with lock:
+            spots = load(SPOTS)
+            if spots.pop(m[1], None) is not None:
+                store(SPOTS, spots)
         self.reply(204)
 
 
 if __name__ == "__main__":
-    # Single-threaded on purpose: requests are serialized, so load/store and `codes` need no lock.
-    HTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
+    # ponytail: one thread per connection, unbounded; Caddy + CrowdSec in front. Cap with a semaphore if floods show up.
+    ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
